@@ -642,7 +642,7 @@ body.quiz-mode-active .mobile-review-start { display: none !important; }
 
 <!-- Mobile sidebar toggle -->
 <button class="sb-mobile-toggle" id="sbMobileToggle" onclick="toggleMobileSidebar()">☰</button>
-<button class="mobile-review-start" id="btnReviewMobile" data-start-review="1" onclick="startReview()">복습 시작</button>
+<button class="mobile-review-start" id="btnReviewMobile" data-start-review="1" data-order="random">랜덤 퀴즈</button>
 <div class="sb-overlay" id="sbOverlay" onclick="toggleMobileSidebar()"></div>
 
 <!-- Sidebar -->
@@ -655,7 +655,9 @@ body.quiz-mode-active .mobile-review-start { display: none !important; }
             <div class="progress-label" id="progressLabel">0 / 52 완료</div>
         </div>
         <div class="sb-quiz-btns">
-            <button class="btn-review" id="btnReview" data-start-review="1" onclick="startReview()">복습 시작 (0개)</button>
+            
+            <button class="btn-review" id="btnReviewOrdered" data-start-review="1" data-order="ordered">순서대로 시작 (0개)</button>
+            <button class="btn-review" id="btnReviewRandom" data-start-review="1" data-order="random">랜덤 시작 (0개)</button>
             <button class="btn-reset" id="btnReset" onclick="handleResetTap()">전체 다시 풀기<br><small>[3연타 시 초기화]</small></button>
         </div>
         <div style="margin-top:12px;">
@@ -717,12 +719,16 @@ body.quiz-mode-active .mobile-review-start { display: none !important; }
 
 <!-- Main card view -->
 <div class="main" id="mainContent">
+    
     <div class="review-hero" id="reviewHero">
         <div>
-            <div class="review-hero-title">랜덤 복습 시작</div>
-            <div class="review-hero-sub">사이드바가 접혀도 여기서 바로 시작됩니다. 순서 힌트 없이 랜덤으로 나옵니다.</div>
+            <div class="review-hero-title">퀴즈 모드 선택</div>
+            <div class="review-hero-sub">첫 학습은 순서대로, 실전 회상은 랜덤으로. 복귀 카드는 두 모드 모두 우선 출제됩니다.</div>
         </div>
-        <button class="review-hero-btn" id="btnReviewHero" data-start-review="1" onclick="startReview()">복습 시작</button>
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:min(100%,360px)">
+            <button class="review-hero-btn" id="btnReviewHeroOrdered" data-start-review="1" data-order="ordered">순서대로 시작</button>
+            <button class="review-hero-btn" id="btnReviewHeroRandom" data-start-review="1" data-order="random">랜덤 시작</button>
+        </div>
     </div>
     <div class="card-grid">
         
@@ -2089,6 +2095,8 @@ body.quiz-mode-active .mobile-review-start { display: none !important; }
         <span class="stat" id="statGreen">🟢 0</span>
         <span class="stat" id="statMaster">😊 0</span>
         <span class="stat" id="statBlue">🔵 0</span>
+        <span class="stat" id="quizOrderModeBadge">순서대로</span>
+        <span class="stat" id="quizRemainingBadge">남음 0</span>
         <button class="undo-btn" id="undoBtn" onclick="undoLast()" disabled>↩ 되돌리기</button>
     </div>
     <div id="quizBody"></div>
@@ -2154,6 +2162,7 @@ const ALL_IDS = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c
 
 const STORAGE_PREFIX = "cpx_a_mnemonic_2026_";
 const RANDOMIZE_REVIEW = false;
+const ENABLE_ORDER_MODES = true;
 const SRS_KEY = STORAGE_PREFIX + 'srs_v1';
 const HIST_KEY = STORAGE_PREFIX + 'hist_v1';
 const EDITS_KEY = STORAGE_PREFIX + 'edits_v1';
@@ -2173,6 +2182,7 @@ let bonusSrs = {};
 let waitTimer = null;
 let activeQuizCardId = null;
 let resumeQuizUiState = null;
+let quizOrderMode = 'ordered';
 
 function saveSrs() { localStorage.setItem(SRS_KEY, JSON.stringify(srs)); }
 function saveHist() { localStorage.setItem(HIST_KEY, JSON.stringify(history)); }
@@ -2247,6 +2257,7 @@ function saveQuizSession() {
         pending: sanitizeQuizPending(pending, new Set(activeQuizCardId ? [activeQuizCardId] : [])),
         bonusMode: Boolean(bonusMode),
         bonusSrs: bonusMode ? bonusSrs : {},
+        orderMode: quizOrderMode,
         answerVisible: Boolean(answerEl && answerEl.classList.contains('visible')),
         guideVisible: Boolean(guideEl && guideEl.style.display !== 'none'),
         savedAt: Date.now()
@@ -2262,7 +2273,8 @@ function resumeSavedQuizIfAny() {
         restoreCurrentId: saved.currentId || null,
         restoreState: saved,
         bonusMode: Boolean(saved.bonusMode),
-        bonusSrs: saved.bonusSrs || {}
+        bonusSrs: saved.bonusSrs || {},
+        orderMode: saved.orderMode || 'ordered'
     });
 }
 
@@ -2513,12 +2525,22 @@ function updateReviewBtn() {
     const plan = getStudyPlan();
     const count = plan.dueIds.length + plan.freshIds.length;
     const label = '복습 시작 (' + count + '개)';
+    const orderedLabel = '순서대로 시작 (' + count + '개)';
+    const randomLabel = '랜덤 시작 (' + count + '개)';
     const btn = document.getElementById('btnReview');
     if (btn) btn.textContent = label;
+    const orderedBtn = document.getElementById('btnReviewOrdered');
+    if (orderedBtn) orderedBtn.textContent = orderedLabel;
+    const randomBtn = document.getElementById('btnReviewRandom');
+    if (randomBtn) randomBtn.textContent = randomLabel;
     const mobileBtn = document.getElementById('btnReviewMobile');
-    if (mobileBtn) mobileBtn.textContent = label;
+    if (mobileBtn) mobileBtn.textContent = ENABLE_ORDER_MODES ? '랜덤 (' + count + ')' : label;
     const heroBtn = document.getElementById('btnReviewHero');
     if (heroBtn) heroBtn.textContent = label;
+    const heroOrdered = document.getElementById('btnReviewHeroOrdered');
+    if (heroOrdered) heroOrdered.textContent = orderedLabel;
+    const heroRandom = document.getElementById('btnReviewHeroRandom');
+    if (heroRandom) heroRandom.textContent = randomLabel;
 }
 
 function shuffledCopy(ids) {
@@ -2530,12 +2552,16 @@ function shuffledCopy(ids) {
     return arr;
 }
 
-function startReview() {
+function startReview(orderMode = null) {
     const plan = getStudyPlan();
-    // Queue rule: due cards first, then unseen cards. Some focused memory decks opt into shuffle.
+    const requestedMode = orderMode === 'random' ? 'random' : 'ordered';
+    quizOrderMode = ENABLE_ORDER_MODES ? requestedMode : (RANDOMIZE_REVIEW ? 'random' : 'ordered');
+    // Queue rule: due cards first, then unseen cards. Random mode shuffles within each group only.
     // Future scheduled cards stay in pending and jump ahead only when their time arrives.
-    const reviewIds = [...plan.dueIds, ...plan.freshIds];
-    startQuizWith(RANDOMIZE_REVIEW ? shuffledCopy(reviewIds) : reviewIds, { pending: plan.futurePending });
+    const reviewIds = quizOrderMode === 'random'
+        ? [...shuffledCopy(plan.dueIds), ...shuffledCopy(plan.freshIds)]
+        : [...plan.dueIds, ...plan.freshIds];
+    startQuizWith(reviewIds, { pending: plan.futurePending, orderMode: quizOrderMode });
 }
 
 let _lastStartTouch = 0;
@@ -2547,7 +2573,7 @@ function startReviewFromEvent(ev) {
     if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
     if (ev.type === 'click' && Date.now() - _lastStartTouch < 450) return;
     if (ev.type === 'touchend') _lastStartTouch = Date.now();
-    startReview();
+    startReview(target.dataset.order || null);
 }
 
 let _resetTaps = 0, _resetTimer = null;
@@ -2577,10 +2603,13 @@ function doResetQuiz() {
     ALL_IDS.forEach(id => { srs[id] = { greenStreak: 0, redCount: 0, nextReview: null, mastered: false, lastRating: null }; });
     saveSrs();
     saveHist();
-    startQuizWith([...ALL_IDS]);
+    startQuizWith([...ALL_IDS], { orderMode: 'ordered' });
 }
 
 function startQuizWith(ids, options = {}) {
+    quizOrderMode = options.orderMode === 'random' ? 'random' : 'ordered';
+    const modeBadge = document.getElementById('quizOrderModeBadge');
+    if (modeBadge) modeBadge.textContent = quizOrderMode === 'random' ? '🔀 랜덤' : '↕ 순서';
     bonusMode = Boolean(options.bonusMode);
     bonusSrs = bonusMode && options.bonusSrs && typeof options.bonusSrs === 'object' ? options.bonusSrs : {};
     const queued = new Set();
@@ -3209,6 +3238,8 @@ function updateStats() {
     const el3 = document.getElementById('statGreen'); if (el3) el3.textContent = '🟢 ' + green;
     const el4 = document.getElementById('statMaster'); if (el4) el4.textContent = '😊 ' + master;
     const el5 = document.getElementById('statBlue'); if (el5) el5.textContent = '🔵 ' + blue;
+    const remaining = queue.length + pending.length + (activeQuizCardId ? 1 : 0);
+    const el6 = document.getElementById('quizRemainingBadge'); if (el6) el6.textContent = '남음 ' + remaining;
 }
 
 function renderWaiting() {
